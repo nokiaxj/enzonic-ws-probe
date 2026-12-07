@@ -1,4 +1,4 @@
-const { execSync, spawn } = require('child_process');
+const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
 
@@ -6,6 +6,9 @@ const WORK_DIR = __dirname;
 const BIN_PATH = path.join(WORK_DIR, 'xr');
 const TEMPLATE_PATH = path.join(WORK_DIR, 'config.template.json');
 const CONFIG_PATH = path.join(WORK_DIR, 'config.json');
+
+const RUNTIME_DIR = '/tmp';
+const RUNTIME_CONFIG_PATH = path.join(RUNTIME_DIR, 'config.json');
 
 function resolvePort() {
   const candidates = [
@@ -23,64 +26,56 @@ function resolvePort() {
     }
   }
 
-  return 8080;
+  return 3000;
 }
 
 const port = resolvePort();
 const host = process.env.HOST || '0.0.0.0';
 
-function ensureExecutable(filePath) {
-  if (!fs.existsSync(filePath)) {
-    throw new Error(`Binary not found at ${filePath}`);
-  }
-  fs.chmodSync(filePath, 0o755);
-  try {
-    execSync(`chmod +x "${filePath}"`, { stdio: 'ignore' });
-  } catch (_) {}
-}
-
 function prepareConfig() {
-  if (!fs.existsSync(TEMPLATE_PATH)) {
-    if (!fs.existsSync(CONFIG_PATH)) {
-      throw new Error(`Missing both ${TEMPLATE_PATH} and ${CONFIG_PATH}`);
-    }
-    return CONFIG_PATH;
+  const srcTemplate = fs.existsSync(TEMPLATE_PATH) ? TEMPLATE_PATH : null;
+  const srcConfig = fs.existsSync(CONFIG_PATH) ? CONFIG_PATH : null;
+  const sourceFile = srcTemplate || srcConfig;
+
+  if (!sourceFile) {
+    throw new Error(`Missing both ${TEMPLATE_PATH} and ${CONFIG_PATH}`);
   }
 
-  let raw = fs.readFileSync(TEMPLATE_PATH, 'utf8');
-
-  const replacements = {
-    __PORT__: String(port),
-    __HOST__: String(host),
-    __UUID__: String(process.env.APP_UUID || ''),
-    __PATH__: String(process.env.APP_PATH || '/')
-  };
-
-  for (const [key, val] of Object.entries(replacements)) {
-    raw = raw.split(key).join(val);
-  }
+  let raw = fs.readFileSync(sourceFile, 'utf8');
+  raw = raw
+    .split('__PORT__').join(String(port))
+    .split('__HOST__').join(String(host))
+    .split('__UUID__').join(String(process.env.APP_UUID || ''))
+    .split('__PATH__').join(String(process.env.APP_PATH || '/'));
 
   JSON.parse(raw);
-  fs.writeFileSync(CONFIG_PATH, raw, 'utf8');
-  return CONFIG_PATH;
+  fs.writeFileSync(RUNTIME_CONFIG_PATH, raw, 'utf8');
+  return RUNTIME_CONFIG_PATH;
 }
 
 function main() {
   try {
     console.log(
-      `[boot] Resolved port=${port} (PORT=${process.env.PORT || 'unset'}), host=${host}`
+      `[boot] Resolved port=${port} (PORT=${process.env.PORT || 'unset'}), host=${host}, bin=${BIN_PATH}`
     );
-    ensureExecutable(BIN_PATH);
+
+    if (!fs.existsSync(BIN_PATH)) {
+      throw new Error(`Binary not found at ${BIN_PATH}`);
+    }
+
     const activeConfig = prepareConfig();
 
     const child = spawn(BIN_PATH, ['run', '-c', activeConfig], {
       cwd: WORK_DIR,
-      stdio: 'inherit',
+      stdio: ['ignore', 'pipe', 'pipe'],
       env: {
         ...process.env,
         PORT: String(port)
       }
     });
+
+    child.stdout.on('data', (chunk) => process.stdout.write(chunk));
+    child.stderr.on('data', (chunk) => process.stderr.write(chunk));
 
     const forwardSignal = (signal) => {
       if (!child.killed) {
