@@ -1,12 +1,11 @@
-
 {
   "log": {
-    "loglevel": "warning"
+    "loglevel": "info"
   },
   "inbounds": [
     {
       "tag": "vless-ws-in",
-      "listen": "127.0.0.1",
+      "listen": "0.0.0.0",
       "port": 3000,
       "protocol": "vless",
       "settings": {
