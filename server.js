@@ -3,22 +3,25 @@ import http from "node:http";
 import net from "node:net";
 import fs from "node:fs";
 import path from "node:path";
-import os from "node:os";
 import { spawn } from "node:child_process";
 import { WebSocketServer, WebSocket } from "ws";
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = "0.0.0.0";
+
 const WS_PATH = "/xws-6f2a91c8";
 const XRAY_PORT = 10000;
 
 const rootDir = process.cwd();
-const sourceXray = path.join(rootDir, "bin", "xray");
-const xrayPath = path.join(os.tmpdir(), "enzonic-xray");
+const xrayPath = path.join(rootDir, "bin", "xray");
 const configPath = path.join(rootDir, "xray-config.json");
 
-if (!fs.existsSync(sourceXray)) {
-  console.error("Xray binary not found:", sourceXray);
+let shuttingDown = false;
+let server;
+
+// 检查文件是否存在
+if (!fs.existsSync(xrayPath)) {
+  console.error("Xray binary not found:", xrayPath);
   process.exit(1);
 }
 
@@ -27,32 +30,28 @@ if (!fs.existsSync(configPath)) {
   process.exit(1);
 }
 
-// Copy Xray into the temporary directory before setting executable permission.
-try {
-  fs.copyFileSync(sourceXray, xrayPath);
-  fs.chmodSync(xrayPath, 0o755);
-  console.log("Xray binary prepared:", xrayPath);
-} catch (error) {
-  console.error("Cannot prepare Xray binary:", error);
-  process.exit(1);
-}
-
+console.log("Xray binary found:", xrayPath);
 console.log("Starting Xray Core...");
 
-const xray = spawn(xrayPath, ["run", "-c", configPath], {
-  cwd: rootDir,
-  stdio: ["ignore", "inherit", "inherit"]
-});
-
-let shuttingDown = false;
-let server;
+// 直接启动仓库中的 Xray
+const xray = spawn(
+  xrayPath,
+  ["run", "-c", configPath],
+  {
+    cwd: rootDir,
+    stdio: ["ignore", "inherit", "inherit"]
+  }
+);
 
 xray.on("error", (error) => {
   console.error("Xray failed to start:", error);
 });
 
 xray.on("exit", (code, signal) => {
-  console.error("Xray exited:", { code, signal });
+  console.error("Xray exited:", {
+    code,
+    signal
+  });
 
   if (!shuttingDown) {
     process.exitCode = 1;
@@ -60,6 +59,7 @@ xray.on("exit", (code, signal) => {
   }
 });
 
+// HTTP 服务
 server = http.createServer((req, res) => {
   if (req.url === "/health") {
     res.writeHead(200, {
@@ -82,16 +82,21 @@ server = http.createServer((req, res) => {
   res.end("Xray VLESS WebSocket service is running.");
 });
 
+// WebSocket 服务
 const wss = new WebSocketServer({
   noServer: true,
   maxPayload: 0
 });
 
+// 只接受指定 WebSocket 路径
 server.on("upgrade", (req, socket, head) => {
   let pathname;
 
   try {
-    pathname = new URL(req.url, "http://localhost").pathname;
+    pathname = new URL(
+      req.url,
+      "http://localhost"
+    ).pathname;
   } catch {
     socket.destroy();
     return;
@@ -108,6 +113,7 @@ server.on("upgrade", (req, socket, head) => {
   });
 });
 
+// WebSocket 数据转发到 Xray
 wss.on("connection", (ws) => {
   const tcp = net.createConnection({
     host: "127.0.0.1",
@@ -132,12 +138,17 @@ wss.on("connection", (ws) => {
 
   tcp.on("data", (data) => {
     if (ws.readyState === WebSocket.OPEN) {
-      ws.send(data, { binary: true });
+      ws.send(data, {
+        binary: true
+      });
     }
   });
 
   tcp.on("error", (error) => {
-    console.error("Xray TCP connection error:", error.message);
+    console.error(
+      "Xray TCP connection error:",
+      error.message
+    );
 
     if (ws.readyState === WebSocket.OPEN) {
       ws.close();
@@ -155,15 +166,21 @@ wss.on("connection", (ws) => {
   });
 
   ws.on("error", (error) => {
-    console.error("WebSocket error:", error.message);
+    console.error(
+      "WebSocket error:",
+      error.message
+    );
+
     tcp.destroy();
   });
 });
 
+// 关闭服务
 function shutdown() {
   if (shuttingDown) return;
 
   shuttingDown = true;
+
   console.log("Shutting down...");
 
   wss.close();
@@ -184,7 +201,13 @@ function shutdown() {
 process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
 
+// 启动 HTTP 服务
 server.listen(PORT, HOST, () => {
-  console.log(`HTTP server listening on ${HOST}:${PORT}`);
-  console.log(`WebSocket path: ${WS_PATH}`);
+  console.log(
+    `HTTP server listening on ${HOST}:${PORT}`
+  );
+
+  console.log(
+    `WebSocket path: ${WS_PATH}`
+  );
 });
