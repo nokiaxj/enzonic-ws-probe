@@ -23,3 +23,4 @@ for (const command of ["uname", "sh", "unzip", "curl"]) {
 }
 
 console.log("=== Check completed ===");
+await import("./server.js");
