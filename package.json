@@ -1,3 +1,4 @@
+
 {
   "name": "enzonic-ws-probe",
   "version": "1.0.0",
@@ -7,9 +8,9 @@
     "node": ">=20"
   },
   "scripts": {
-    "start": "node xray-check.js"
+    "start": "node server.js"
   },
   "dependencies": {
-    "fflate": "^0.8.2"
+    "ws": "^8.18.3"
   }
 }
