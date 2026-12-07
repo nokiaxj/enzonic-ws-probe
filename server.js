@@ -1,5 +1,7 @@
 
 import http from 'node:http';
+import os from 'node:os';
+import { spawnSync } from 'node:child_process';
 
 const PORT = Number(process.env.PORT || 8080);
 const HOST = '0.0.0.0';
@@ -19,6 +21,7 @@ pre{background:#f2f3f5;padding:14px;white-space:pre-wrap;min-height:180px;border
 <body>
 <h2>Enzonic HTTP Stream Probe</h2>
 <p>HTTP health: <a href="/health">/health</a></p>
+<p>环境检测：<a href="/env-check">/env-check</a></p>
 <p>测试上行和下行 HTTP 流式传输。</p>
 <button id="upload">测试上行流式传输</button>
 <button id="download">测试下行流式传输</button>
@@ -26,7 +29,7 @@ pre{background:#f2f3f5;padding:14px;white-space:pre-wrap;min-height:180px;border
 
 <script>
 const logEl=document.getElementById('log');
-function log(s){logEl.textContent+= '\\n'+new Date().toLocaleTimeString()+' '+s;}
+function log(s){logEl.textContent+='\\n'+new Date().toLocaleTimeString()+' '+s;}
 
 document.getElementById('upload').onclick=async()=>{
  logEl.textContent='开始上行流式测试...';
@@ -60,12 +63,10 @@ document.getElementById('download').onclick=async()=>{
   if(!response.ok)throw new Error('HTTP '+response.status);
   const reader=response.body.getReader();
   const decoder=new TextDecoder();
-  let total='';
   while(true){
    const {done,value}=await reader.read();
    if(done)break;
    const part=decoder.decode(value,{stream:true});
-   total+=part;
    log('浏览器收到：'+part.trim());
   }
   log('下行测试完成。');
@@ -78,15 +79,65 @@ document.getElementById('download').onclick=async()=>{
 const server = http.createServer(async (req, res) => {
   const path = new URL(req.url || '/', 'http://localhost').pathname;
 
+  // 环境检测接口
+  if (req.method === 'GET' && path === '/env-check') {
+    const child = spawnSync(
+      process.execPath,
+      ['-e', 'process.stdout.write("child-process-ok")'],
+      { encoding: 'utf8', timeout: 5000 }
+    );
+
+    const commands = {};
+
+    for (const command of ['sh', 'curl', 'unzip']) {
+      const result = spawnSync(
+        'sh',
+        ['-c', `command -v ${command}`],
+        { encoding: 'utf8', timeout: 3000 }
+      );
+
+      commands[command] = result.error
+        ? 'error: ' + result.error.message
+        : result.stdout.trim() || 'not found';
+    }
+
+    res.writeHead(200, {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store'
+    });
+
+    res.end(JSON.stringify({
+      platform: process.platform,
+      architecture: process.arch,
+      node_version: process.version,
+      os_type: os.type(),
+      os_release: os.release(),
+      child_process: {
+        success: child.status === 0 &&
+          child.stdout === 'child-process-ok',
+        output: child.stdout?.trim() || '',
+        error: child.error?.message || child.stderr?.trim() || null
+      },
+      commands
+    }, null, 2));
+
+    return;
+  }
+
+  // 健康检查
   if (req.method === 'GET' && path === '/health') {
     res.writeHead(200, {
       'Content-Type': 'application/json',
       'Cache-Control': 'no-store'
     });
-    res.end(JSON.stringify({status:'ok',service:'enzonic-stream-probe'}));
+    res.end(JSON.stringify({
+      status: 'ok',
+      service: 'enzonic-stream-probe'
+    }));
     return;
   }
 
+  // 首页
   if (req.method === 'GET' && path === '/') {
     res.writeHead(200, {
       'Content-Type': 'text/html; charset=utf-8',
@@ -96,6 +147,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // 上行流式测试
   if (req.method === 'POST' && path === '/stream-upload') {
     const started = Date.now();
     const arrivals = [];
@@ -131,6 +183,7 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  // 下行流式测试
   if (req.method === 'GET' && path === '/stream-download') {
     res.writeHead(200, {
       'Content-Type': 'text/plain; charset=utf-8',
@@ -149,17 +202,23 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
-  res.writeHead(404, {'Content-Type':'text/plain'});
+  // 其他路径
+  res.writeHead(404, {
+    'Content-Type': 'text/plain'
+  });
   res.end('Not found');
 });
 
 server.listen(PORT, HOST, () => {
-  console.log('HTTP Stream Probe listening on ' + HOST + ':' + PORT);
+  console.log(
+    'HTTP Stream Probe listening on ' + HOST + ':' + PORT
+  );
 });
 
 function shutdown() {
   server.close(() => process.exit(0));
   setTimeout(() => process.exit(1), 5000).unref();
 }
+
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);
