@@ -4,8 +4,11 @@ import net from "node:net";
 import path from "node:path";
 import fs from "node:fs";
 import { spawn } from "node:child_process";
-import { WebSocketServer, WebSocket, createWebSocketStream } from "ws";
-import { pipeline } from "node:stream";
+import {
+  WebSocketServer,
+  WebSocket,
+  createWebSocketStream
+} from "ws";
 
 const PORT = Number(process.env.PORT || 3000);
 const HOST = "0.0.0.0";
@@ -20,7 +23,6 @@ const configPath = path.join(rootDir, "xray-config.json");
 let shuttingDown = false;
 let server;
 
-// 检查 Xray 文件
 if (!fs.existsSync(xrayPath)) {
   console.error("Xray binary not found:", xrayPath);
   process.exit(1);
@@ -34,7 +36,6 @@ if (!fs.existsSync(configPath)) {
 console.log("Xray binary found:", xrayPath);
 console.log("Starting Xray Core...");
 
-// 启动 Xray
 const xray = spawn(
   xrayPath,
   ["run", "-c", configPath],
@@ -57,7 +58,6 @@ xray.on("exit", (code, signal) => {
   }
 });
 
-// HTTP 服务
 server = http.createServer((req, res) => {
   if (req.url === "/health") {
     res.writeHead(200, {
@@ -80,14 +80,11 @@ server = http.createServer((req, res) => {
   res.end("Xray VLESS WebSocket service is running.");
 });
 
-// WebSocket 服务
 const wss = new WebSocketServer({
   noServer: true,
-  maxPayload: 0,
   perMessageDeflate: false
 });
 
-// WebSocket 升级
 server.on("upgrade", (req, socket, head) => {
   let pathname;
 
@@ -109,7 +106,6 @@ server.on("upgrade", (req, socket, head) => {
   });
 });
 
-// 双向流式转发
 wss.on("connection", (ws) => {
   console.log("New WebSocket connection");
 
@@ -136,33 +132,30 @@ wss.on("connection", (ws) => {
       wsStream.destroy();
     }
 
-    if (ws.readyState === WebSocket.OPEN) {
-      ws.close();
+    if (
+      ws.readyState === WebSocket.OPEN ||
+      ws.readyState === WebSocket.CONNECTING
+    ) {
+      ws.terminate();
     }
   }
 
   tcp.on("connect", () => {
     console.log("WebSocket connected to Xray");
 
-    // WebSocket -> Xray TCP
-    pipeline(wsStream, tcp, (error) => {
-      if (error && !closed) {
-        console.error("WebSocket to Xray pipeline error:", error.message);
-        closeConnection();
-      }
-    });
-
-    // Xray TCP -> WebSocket
-    pipeline(tcp, wsStream, (error) => {
-      if (error && !closed) {
-        console.error("Xray to WebSocket pipeline error:", error.message);
-        closeConnection();
-      }
-    });
+    // 使用普通双向 pipe，避免两个 pipeline
+    // 同时操作同一个 WebSocket 流造成互相销毁。
+    wsStream.pipe(tcp);
+    tcp.pipe(wsStream);
   });
 
   tcp.on("error", (error) => {
     console.error("Xray TCP connection error:", error.message);
+    closeConnection();
+  });
+
+  wsStream.on("error", (error) => {
+    console.error("WebSocket stream error:", error.message);
     closeConnection();
   });
 
@@ -171,18 +164,11 @@ wss.on("connection", (ws) => {
     closeConnection();
   });
 
-  ws.on("close", () => {
-    closeConnection();
-  });
-
-  tcp.on("close", () => {
-    if (!closed) {
-      closeConnection();
-    }
-  });
+  ws.on("close", closeConnection);
+  tcp.on("close", closeConnection);
+  wsStream.on("close", closeConnection);
 });
 
-// 优雅关闭
 function shutdown() {
   if (shuttingDown) return;
 
@@ -207,7 +193,6 @@ function shutdown() {
 process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
 
-// 启动 HTTP 服务
 server.listen(PORT, HOST, () => {
   console.log(`HTTP server listening on ${HOST}:${PORT}`);
   console.log(`WebSocket path: ${WS_PATH}`);
