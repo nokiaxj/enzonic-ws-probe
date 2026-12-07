@@ -4,11 +4,7 @@ const path = require('path');
 
 const WORK_DIR = __dirname;
 const BIN_PATH = path.join(WORK_DIR, 'xr');
-const TEMPLATE_PATH = path.join(WORK_DIR, 'config.template.json');
 const CONFIG_PATH = path.join(WORK_DIR, 'config.json');
-
-const RUNTIME_DIR = '/tmp';
-const RUNTIME_CONFIG_PATH = path.join(RUNTIME_DIR, 'config.json');
 
 function resolvePort() {
   const candidates = [
@@ -32,54 +28,50 @@ function resolvePort() {
 const port = resolvePort();
 const host = process.env.HOST || '0.0.0.0';
 
-function prepareConfig() {
-  const srcTemplate = fs.existsSync(TEMPLATE_PATH) ? TEMPLATE_PATH : null;
-  const srcConfig = fs.existsSync(CONFIG_PATH) ? CONFIG_PATH : null;
-  const sourceFile = srcTemplate || srcConfig;
-
-  if (!sourceFile) {
-    throw new Error(`Missing both ${TEMPLATE_PATH} and ${CONFIG_PATH}`);
+function validateFiles() {
+  if (!fs.existsSync(BIN_PATH)) {
+    throw new Error(`Binary not found at ${BIN_PATH}`);
   }
-
-  let raw = fs.readFileSync(sourceFile, 'utf8');
-  raw = raw
-    .split('__PORT__').join(String(port))
-    .split('__HOST__').join(String(host))
-    .split('__UUID__').join(String(process.env.APP_UUID || ''))
-    .split('__PATH__').join(String(process.env.APP_PATH || '/'));
-
+  if (!fs.existsSync(CONFIG_PATH)) {
+    throw new Error(`Config not found at ${CONFIG_PATH}`);
+  }
+  const raw = fs.readFileSync(CONFIG_PATH, 'utf8');
   JSON.parse(raw);
-  fs.writeFileSync(RUNTIME_CONFIG_PATH, raw, 'utf8');
-  return RUNTIME_CONFIG_PATH;
 }
 
 function main() {
+  let child = null;
+
   try {
     console.log(
-      `[boot] Resolved port=${port} (PORT=${process.env.PORT || 'unset'}), host=${host}, bin=${BIN_PATH}`
+      `[boot] Resolved port=${port} (PORT=${process.env.PORT || 'unset'}), host=${host}, bin=${BIN_PATH}, cfg=${CONFIG_PATH}`
     );
 
-    if (!fs.existsSync(BIN_PATH)) {
-      throw new Error(`Binary not found at ${BIN_PATH}`);
-    }
+    validateFiles();
 
-    const activeConfig = prepareConfig();
-
-    const child = spawn(BIN_PATH, ['run', '-c', activeConfig], {
+    child = spawn(BIN_PATH, ['run', '-c', CONFIG_PATH], {
       cwd: WORK_DIR,
       stdio: ['ignore', 'pipe', 'pipe'],
       env: {
         ...process.env,
-        PORT: String(port)
+        PORT: String(port),
+        HOST: host
       }
     });
 
-    child.stdout.on('data', (chunk) => process.stdout.write(chunk));
-    child.stderr.on('data', (chunk) => process.stderr.write(chunk));
+    child.stdout.on('data', (chunk) => {
+      process.stdout.write(chunk);
+    });
+
+    child.stderr.on('data', (chunk) => {
+      process.stderr.write(chunk);
+    });
 
     const forwardSignal = (signal) => {
-      if (!child.killed) {
-        child.kill(signal);
+      if (child && !child.killed) {
+        try {
+          child.kill(signal);
+        } catch (_) {}
       }
     };
 
@@ -87,7 +79,7 @@ function main() {
     process.on('SIGINT', () => forwardSignal('SIGINT'));
 
     child.on('error', (err) => {
-      console.error('[boot] Failed to spawn child process:', err);
+      console.error('[boot] Failed to spawn child process:', err.message);
       process.exit(1);
     });
 
