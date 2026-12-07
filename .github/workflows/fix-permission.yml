@@ -1,27 +1,38 @@
-
-name: Fix Xray executable permission
+name: Set executable permission on xr
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - 'xr'
+      - '.github/workflows/chmod-xr.yml'
 
 permissions:
   contents: write
 
 jobs:
-  fix-permission:
+  chmod-xr:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Mark Xray executable
-        run: chmod +x xr
-
-      - name: Commit permission change
+      - name: Make xr executable in git index
         run: |
+          if [ ! -f "xr" ]; then
+            echo "File 'xr' not found in repository root"
+            exit 1
+          fi
+          chmod 0755 xr
+          git update-index --chmod=+x xr
+
+      - name: Commit and push if permission changed
+        run: |
+          if git diff --quiet && git diff --cached --quiet; then
+            echo "No permission changes to commit."
+            exit 0
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add bin/xray
-          git commit -m "Fix Xray executable permission" || echo "No changes"
+          git commit -m "chore: set executable permission on xr"
           git push
