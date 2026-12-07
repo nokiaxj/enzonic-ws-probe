@@ -123,6 +123,25 @@ const server = http.createServer(async (req, res) => {
 
     return;
   }
+ 
+  // Xray 原生程序测试结果
+  if (req.method === 'GET' && path === '/xray-check') {
+    res.writeHead(200, {
+      'Content-Type': 'application/json',
+      'Cache-Control': 'no-store'
+    });
+
+    res.end(JSON.stringify(
+      globalThis.xrayCheckResult || {
+        status: 'pending',
+        message: 'Xray check has not completed'
+      },
+      null,
+      2
+    ));
+
+    return;
+  }
 
   // 健康检查
   if (req.method === 'GET' && path === '/health') {
