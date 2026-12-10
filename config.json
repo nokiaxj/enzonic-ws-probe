@@ -2,34 +2,25 @@
   "log": {
     "loglevel": "warning"
   },
-  "inbounds": [
+  "inbounds":[
     {
-      "tag": "vless-ws-in",
       "listen": "0.0.0.0",
       "port": 3000,
       "protocol": "vless",
       "settings": {
         "clients": [
           {
-            "id": "7f3a9c2e-6b41-4d85-9a72-c0e5f8136b94",
-            "email": "my-device"
+            "id": "52566b9c-6b1d-4afc-9731-c356148d83bc"
           }
         ],
         "decryption": "none"
       },
       "streamSettings": {
-        "network": "ws",
-        "security": "none",
-        "wsSettings": {
-          "path": "/xws"
+        "network": "xhttp",
+        "xhttpSettings": {
+          "path": "/chat",
+          "mode": "auto"
         }
-      },
-      "sniffing": {
-        "enabled": true,
-        "destOverride": [
-          "http",
-          "tls"
-        ]
       }
     }
   ],
